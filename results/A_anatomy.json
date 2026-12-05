@@ -1,0 +1,261 @@
+{
+  "family": {
+    "n": {
+      "depth": 0.33,
+      "width": 0.25,
+      "max_channels": 1024,
+      "layers": 225,
+      "params": 3157200,
+      "gflops": 8.8550912,
+      "backbone": 1272656,
+      "neck": 986880,
+      "head": 897664
+    },
+    "s": {
+      "depth": 0.33,
+      "width": 0.5,
+      "max_channels": 1024,
+      "layers": 225,
+      "params": 11166560,
+      "gflops": 28.8119296,
+      "backbone": 5079712,
+      "neck": 3939840,
+      "head": 2147008
+    },
+    "m": {
+      "depth": 0.67,
+      "width": 0.75,
+      "max_channels": 768,
+      "layers": 295,
+      "params": 25902640,
+      "gflops": 79.313664,
+      "backbone": 11855856,
+      "neck": 10224768,
+      "head": 3822016
+    },
+    "l": {
+      "depth": 1.0,
+      "width": 1.0,
+      "max_channels": 512,
+      "layers": 365,
+      "params": 43691520,
+      "gflops": 165.734656,
+      "backbone": 19808576,
+      "neck": 18238464,
+      "head": 5644480
+    },
+    "x": {
+      "depth": 1.0,
+      "width": 1.25,
+      "max_channels": 512,
+      "layers": 365,
+      "params": 68229648,
+      "gflops": 258.5370112,
+      "backbone": 30943120,
+      "neck": 28491520,
+      "head": 8795008
+    }
+  },
+  "grid": {
+    "320": {
+      "P3": [
+        1,
+        64,
+        40,
+        40
+      ],
+      "P4": [
+        1,
+        128,
+        20,
+        20
+      ],
+      "P5": [
+        1,
+        256,
+        10,
+        10
+      ],
+      "out": [
+        1,
+        84,
+        2100
+      ],
+      "candidates": 2100
+    },
+    "640": {
+      "P3": [
+        1,
+        64,
+        80,
+        80
+      ],
+      "P4": [
+        1,
+        128,
+        40,
+        40
+      ],
+      "P5": [
+        1,
+        256,
+        20,
+        20
+      ],
+      "out": [
+        1,
+        84,
+        8400
+      ],
+      "candidates": 8400
+    },
+    "1280": {
+      "P3": [
+        1,
+        64,
+        160,
+        160
+      ],
+      "P4": [
+        1,
+        128,
+        80,
+        80
+      ],
+      "P5": [
+        1,
+        256,
+        40,
+        40
+      ],
+      "out": [
+        1,
+        84,
+        33600
+      ],
+      "candidates": 33600
+    }
+  },
+  "nms": [
+    {
+      "image": "000000000139.jpg",
+      "candidates": 5880,
+      "above_0.25": 61,
+      "after_nms": 13
+    },
+    {
+      "image": "000000000285.jpg",
+      "candidates": 7980,
+      "above_0.25": 10,
+      "after_nms": 1
+    },
+    {
+      "image": "000000000632.jpg",
+      "candidates": 6720,
+      "above_0.25": 44,
+      "after_nms": 7
+    },
+    {
+      "image": "000000000724.jpg",
+      "candidates": 6300,
+      "above_0.25": 17,
+      "after_nms": 3
+    },
+    {
+      "image": "000000000776.jpg",
+      "candidates": 5880,
+      "above_0.25": 25,
+      "after_nms": 4
+    },
+    {
+      "image": "000000000785.jpg",
+      "candidates": 5880,
+      "above_0.25": 17,
+      "after_nms": 2
+    },
+    {
+      "image": "000000000802.jpg",
+      "candidates": 5880,
+      "above_0.25": 19,
+      "after_nms": 2
+    },
+    {
+      "image": "000000000872.jpg",
+      "candidates": 8400,
+      "above_0.25": 20,
+      "after_nms": 2
+    },
+    {
+      "image": "000000000885.jpg",
+      "candidates": 5880,
+      "above_0.25": 39,
+      "after_nms": 5
+    },
+    {
+      "image": "000000001000.jpg",
+      "candidates": 6300,
+      "above_0.25": 118,
+      "after_nms": 15
+    },
+    {
+      "image": "000000001268.jpg",
+      "candidates": 5880,
+      "above_0.25": 70,
+      "after_nms": 10
+    },
+    {
+      "image": "000000001296.jpg",
+      "candidates": 5880,
+      "above_0.25": 13,
+      "after_nms": 3
+    },
+    {
+      "image": "000000001353.jpg",
+      "candidates": 6300,
+      "above_0.25": 32,
+      "after_nms": 7
+    },
+    {
+      "image": "000000001425.jpg",
+      "candidates": 6720,
+      "above_0.25": 20,
+      "after_nms": 2
+    },
+    {
+      "image": "000000001490.jpg",
+      "candidates": 4200,
+      "above_0.25": 13,
+      "after_nms": 2
+    },
+    {
+      "image": "000000001503.jpg",
+      "candidates": 6300,
+      "above_0.25": 46,
+      "after_nms": 5
+    },
+    {
+      "image": "000000001532.jpg",
+      "candidates": 6300,
+      "above_0.25": 51,
+      "after_nms": 5
+    },
+    {
+      "image": "000000001584.jpg",
+      "candidates": 8400,
+      "above_0.25": 60,
+      "after_nms": 7
+    },
+    {
+      "image": "000000001675.jpg",
+      "candidates": 6300,
+      "above_0.25": 11,
+      "after_nms": 2
+    },
+    {
+      "image": "000000001761.jpg",
+      "candidates": 5880,
+      "above_0.25": 19,
+      "after_nms": 2
+    }
+  ]
+}

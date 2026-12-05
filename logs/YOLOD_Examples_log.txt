@@ -1,0 +1,19 @@
+YOLOv8n:  recall@IoU0.5,conf0.25   small= 21.9%   medium= 52.8%   large= 76.5%   all= 51.0%
+YOLOv8s:  recall@IoU0.5,conf0.25   small= 34.3%   medium= 63.0%   large= 82.3%   all= 60.4%
+YOLOv8m:  recall@IoU0.5,conf0.25   small= 41.3%   medium= 69.9%   large= 85.5%   all= 66.1%
+YOLOv8l:  recall@IoU0.5,conf0.25   small= 42.4%   medium= 70.2%   large= 86.5%   all= 66.9%
+YOLOv8x:  recall@IoU0.5,conf0.25   small= 44.1%   medium= 72.9%   large= 87.1%   all= 68.6%
+   ground-truth objects in the first 500 val images: {'small': 1101, 'medium': 1232, 'large': 1171}
+================================================================================
+000000039484.jpg  YOLOv8n:   18 boxes,   14/35 ground-truth objects found
+000000039484.jpg  YOLOv8x:   23 boxes,   19/35 ground-truth objects found
+000000031296.jpg  YOLOv8n:   35 boxes,   20/52 ground-truth objects found
+000000031296.jpg  YOLOv8x:   50 boxes,   30/52 ground-truth objects found
+000000039405.jpg  YOLOv8n:   17 boxes,    7/29 ground-truth objects found
+000000039405.jpg  YOLOv8x:   23 boxes,   10/29 ground-truth objects found
+000000012120.jpg  YOLOv8n:   12 boxes,    5/24 ground-truth objects found
+000000012120.jpg  YOLOv8x:   15 boxes,    7/24 ground-truth objects found
+    CPU:                   Apple M5
+    GPU:                   Apple M5 integrated GPU (Apple MPS)        USED BY PyTorch (device='mps')
+    PyTorch:               2.14.0    Ultralytics: 8.4.220    SEED: 17
+================================================================================

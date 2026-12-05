@@ -1,0 +1,444 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{codebg}{RGB}{247,246,240}
+\definecolor{codeframe}{RGB}{190,190,190}
+\definecolor{kwcolor}{RGB}{140,20,20}
+\definecolor{strcolor}{RGB}{190,30,30}
+\definecolor{numcolor}{RGB}{150,150,150}
+\lstdefinestyle{pystyle}{
+  language=Python, backgroundcolor=\color{codebg}, basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\color{kwcolor}, stringstyle=\color{strcolor}, commentstyle=\color{numcolor},
+  numbers=left, numberstyle=\tiny\color{numcolor}, numbersep=6pt, frame=single,
+  rulecolor=\color{codeframe}, breaklines=true, showstringspaces=false, tabsize=4,
+  columns=fullflexible, keepspaces=true, upquote=true,
+  morekeywords={self,True,False,None,with,as,lambda},
+  literate={µ}{{$\mu$}}1 {²}{{$^2$}}1
+}
+\lstset{style=pystyle}
+\captionsetup[lstlisting]{position=top}
+\setlength{\parskip}{3pt}
+\setlength{\emergencystretch}{3em}
+
+\title{ECE 655 Final Project\\[3pt] \textbf{YOLO: You Only Look Once}\\[2pt]
+\large How Model Size, Input Resolution and Hardware Trade Speed for Accuracy in YOLOv8}
+\author{Abhishek Yadav Devaraja}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+YOLO (``You Only Look Once'') turned object detection into a single regression problem: one
+convolutional network looks at the whole image once and outputs every bounding box and class
+together, which makes it fast enough for real-time video. This report teaches YOLO by example
+using YOLOv8, the most widely used version, in its five sizes (nano to extra-large). First,
+forward hooks on the detection head show what the network actually produces: three feature
+grids with strides 8, 16 and 32, giving 8{,}400 candidate boxes for a $640\times640$ image, of which
+only about 35 pass the confidence threshold and 5 survive non-maximum suppression. Then all five
+models are evaluated on the full COCO val2017 set (5{,}000 images) on an Apple M5, on its GPU and
+on its CPU. Accuracy rises from 36.95\% to 53.52\% mAP50-95 while GPU latency grows from 12.0 to
+68.9 ms per image, with strongly diminishing returns: YOLOv8s gains 7.5 points over YOLOv8n for
+1.7 ms, while YOLOv8x gains 1.1 points over YOLOv8l for 18.5 ms. Lowering the input resolution is a
+poor substitute for a smaller model, and the main thing the large models buy is small objects: their
+recall on small objects is twice that of YOLOv8n.
+\end{abstract}
+
+\section{Introduction}
+Before YOLO, the most accurate detectors worked in two stages: they first proposed a few thousand
+regions that might contain an object and then ran a classifier on each region. YOLO, introduced by
+Redmon \emph{et al.} at CVPR 2016~\cite{yolov1}, replaced this pipeline with a single network.
+YOLOv1 divides the image into an $S\times S$ grid ($7\times7$), and each cell directly predicts a
+few boxes, their confidences and the class probabilities, all in one forward pass. Because the
+network sees the whole image, it also uses context, and it ran at 45 frames per second on a 2015
+GPU (155 FPS for the smaller ``Fast YOLO''), far ahead of two-stage detectors at the time~\cite{yolov1}.
+
+Since then, YOLO has gone through many versions~\cite{terven}. The ones that matter for this report
+are the ideas that YOLOv8~\cite{yolov8} combines. It predicts at three scales using a feature
+pyramid~\cite{fpn} with an extra bottom-up path (PANet~\cite{panet}), so small objects are found on a
+fine grid and large objects on a coarse one. It is \emph{anchor-free} and has a \emph{decoupled
+head}: separate branches predict the box and the class. Each box side is predicted as a probability
+distribution over 16 bins (Distribution Focal Loss, from Generalized Focal Loss~\cite{gfl}), and
+during training the targets are assigned with the task-aligned assigner from TOOD~\cite{tood}.
+Ultralytics released YOLOv8 as open-source software in 2023 and, notably, never published a formal
+paper for it~\cite{yolov8docs}; it is cited as software~\cite{yolov8}. Like all modern YOLOs, it is
+trained and evaluated on COCO~\cite{coco}, with 80 object classes.
+
+YOLOv8 comes in five sizes, n, s, m, l and x, that share \emph{one} architecture and differ only in
+depth and width. Choosing a size, and an input resolution, is the main engineering decision when
+deploying YOLO, so this report focuses on that trade-off and measures it. Section~\ref{sec:yolo}
+explains how YOLOv8 works and how its sizes are built. Section~\ref{sec:setup} describes the
+experiments and Section~\ref{sec:results} presents the results. All numbers come from my own runs
+on an Apple M5 (PyTorch 2.14.0 with the MPS GPU backend, Ultralytics 8.4.220, seed 17). The code,
+logs and raw results are in the \texttt{code/} folder of this submission.
+
+\section{How YOLOv8 Works}\label{sec:yolo}
+\subsection{One network, three grids}
+Figure~\ref{fig:arch} shows the pipeline. The \textbf{backbone} is a CNN with C2f blocks (stacked
+residual bottlenecks) that downsamples the image by 32 in five stride-2 stages and ends with an SPPF
+pooling block. The \textbf{neck} is an FPN+PAN: it upsamples the deepest features and merges them
+with shallower ones (top-down), then downsamples again (bottom-up), producing three maps:
+\begin{itemize}[leftmargin=*,itemsep=0pt]
+\item \textbf{P3}, stride 8: an $80\times80$ grid for a $640\times640$ input, used for small objects;
+\item \textbf{P4}, stride 16: a $40\times40$ grid, for medium objects;
+\item \textbf{P5}, stride 32: a $20\times20$ grid, for large objects.
+\end{itemize}
+Every cell of every grid is one \emph{candidate}: $80^2+40^2+20^2 = \mathbf{8{,}400}$ candidate boxes
+per $640\times640$ image. The \textbf{Detect head} runs on all three maps. For each cell it outputs
+$4\times16 = 64$ box values (16 bins for each of the four distances left/top/right/bottom, the DFL
+distribution~\cite{gfl}) plus 80 class scores, i.e. 144 channels. At inference the 16-bin
+distributions are decoded into 4 numbers (their expected value), so the raw output has shape
+$1\times84\times8400$: 4 box coordinates and 80 class probabilities for every candidate. There are
+no anchor boxes and no separate ``objectness'' score: the class score itself is the confidence.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=0.4cm and 0.4cm, every node/.style={font=\footnotesize},
+  box/.style={draw, rounded corners, align=center, minimum height=0.9cm, fill=#1!12}, box/.default=blue]
+\node[box=gray] (img) {Image\\$3\times640\times640$};
+\node[box=blue, right=of img] (bb) {Backbone\\C2f + SPPF\\(stride 8/16/32)};
+\node[box=orange, right=of bb] (neck) {Neck\\FPN + PAN};
+\node[box=green, right=0.7cm of neck, yshift=1.1cm] (p3) {P3: $80\times80$};
+\node[box=green, right=0.7cm of neck] (p4) {P4: $40\times40$};
+\node[box=green, right=0.7cm of neck, yshift=-1.1cm] (p5) {P5: $20\times20$};
+\node[box=red, right=0.6cm of p4] (out) {$84\times8400$\\4 box + 80 class};
+\node[box=gray, right=of out] (nms) {conf $>0.25$\\+ NMS};
+\node[below=0.15cm of nms, font=\footnotesize] {$\approx$5 boxes};
+\draw[-Latex] (img) -- (bb); \draw[-Latex] (bb) -- (neck);
+\draw[-Latex] (neck) -- (p3); \draw[-Latex] (neck) -- (p4); \draw[-Latex] (neck) -- (p5);
+\draw[-Latex] (p3) -- (out); \draw[-Latex] (p4) -- (out); \draw[-Latex] (p5) -- (out);
+\draw[-Latex] (out) -- (nms);
+\node[above=0.05cm of p3, font=\footnotesize] {Detect head (shared design, 3 scales)};
+\end{tikzpicture}
+\caption{YOLOv8 in one pass: backbone, FPN+PAN neck, three detection grids, then NMS. The shapes
+are the ones my hooks measured on YOLOv8n (Listing~\ref{lst:anatomy}).}
+\label{fig:arch}
+\end{figure}
+
+\subsection{From 8,400 candidates to a few boxes: confidence and NMS}
+Most of the 8{,}400 candidates are background or duplicates. YOLO removes them in two steps. First,
+candidates whose best class score is below a confidence threshold (0.25 for deployment) are
+dropped. Second, \textbf{non-maximum suppression} (NMS) keeps the highest-scoring box in each cluster
+and removes any box of the same class that overlaps it with IoU (intersection over union) above 0.7.
+Because NMS is not a neural-network operation, it runs as a separate post-processing step, and its
+cost grows with the number of candidates that pass the threshold. For accuracy evaluation the
+threshold is set very low (0.001), so that the whole precision--recall curve can be traced, and NMS
+then becomes the most expensive step of validation.
+
+\subsection{Five sizes from one recipe: depth, width and a channel cap}
+All five YOLOv8 models are built from the same configuration file with three scale factors
+(Table~\ref{tab:family}): a \emph{depth multiple} that scales how many bottlenecks each C2f block
+repeats, a \emph{width multiple} that scales the number of channels of every layer, and a cap on
+the maximum number of channels. The nano model uses one third of the depth and a quarter of the
+width; YOLOv8x uses the full depth and 1.25$\times$ the width. Because the number of parameters
+grows roughly with width squared, the x model has 21.6$\times$ the parameters and 29$\times$ the
+compute of the n model.
+
+\subsection{How accuracy is measured: IoU and mAP}
+A detection counts as correct when its class is right and its IoU with a ground-truth box is above
+a threshold. \textbf{AP} is the area under the precision--recall curve of one class;
+\textbf{mAP50} averages AP over the 80 classes at IoU 0.5, and \textbf{mAP50-95}, the main COCO
+metric, also averages over the IoU thresholds $0.50, 0.55, \ldots, 0.95$, so it rewards boxes that
+are not only found but tightly localized. COCO also defines object sizes by area: \emph{small} below
+$32^2$ pixels, \emph{medium} up to $96^2$, \emph{large} above~\cite{coco}.
+
+\section{Experimental Setup}\label{sec:setup}
+All experiments use the official pretrained YOLOv8 weights (trained on COCO train2017) and the full
+\textbf{COCO val2017} set of 5{,}000 images and 36{,}335 objects, which the scripts download
+automatically. The hardware is an Apple M5 (MacBook); the GPU is used through PyTorch's MPS backend.
+The code picks CUDA first when it is available, so it runs unchanged on an NVIDIA GPU. There are four
+scripts, all built on the shared helpers in \texttt{YOLOCommon.py} (Listing~\ref{lst:common}):
+\begin{enumerate}[leftmargin=*,itemsep=0pt,label=\textbf{\Alph*.}]
+\item \textbf{Anatomy} (\texttt{YOLOA\_Anatomy.py}): parameters and GFLOPs of each size, split into
+backbone/neck/head, and forward hooks on the Detect head that record the grid shapes and count the
+candidates before and after NMS.
+\item \textbf{Size benchmark} (\texttt{YOLOB\_SizeBenchmark.py}): mAP of all five sizes at
+$640\times640$ (\texttt{model.val}, conf 0.001, IoU 0.7, batch 16), plus latency.
+\item \textbf{Input size} (\texttt{YOLOC\_ImageSize.py}): n, s and m at 320, 480, 640 and 800 pixels.
+\item \textbf{Examples and recall by object size} (\texttt{YOLOD\_Examples.py}): my own matching
+code (Listing~\ref{lst:recall}) that counts how many small, medium and large objects each model
+finds in the first 500 val images, plus side-by-side detections.
+\end{enumerate}
+\textbf{Latency} is measured the way a deployed detector runs: one image at a time (batch 1), after
+10 warm-up images, with the GPU synchronized (\texttt{torch.mps.synchronize()}) before both
+timestamps, so that the clock does not stop before the GPU has finished. I report the median over 300
+images on the GPU and 100 on the CPU, and also the three stages Ultralytics times internally
+(preprocess, inference, postprocess).
+
+\section{Results}\label{sec:results}
+\subsection{A: Anatomy of the five sizes}
+\begin{table}[!htbp]
+\centering\small
+\begin{tabular}{lccrrrrrr}
+\toprule
+Model & Depth & Width & Max ch. & Parameters & GFLOPs & Backbone & Neck & Head\\
+\midrule
+YOLOv8n & 0.33 & 0.25 & 1024 & 3{,}157{,}200 & 8.9 & 1.27 M & 0.99 M & 0.90 M\\
+YOLOv8s & 0.33 & 0.50 & 1024 & 11{,}166{,}560 & 28.8 & 5.08 M & 3.94 M & 2.15 M\\
+YOLOv8m & 0.67 & 0.75 & 768 & 25{,}902{,}640 & 79.3 & 11.86 M & 10.22 M & 3.82 M\\
+YOLOv8l & 1.00 & 1.00 & 512 & 43{,}691{,}520 & 165.7 & 19.81 M & 18.24 M & 5.64 M\\
+YOLOv8x & 1.00 & 1.25 & 512 & 68{,}229{,}648 & 258.5 & 30.94 M & 28.49 M & 8.80 M\\
+\bottomrule
+\end{tabular}
+\caption{The YOLOv8 family as measured by \texttt{YOLOA\_Anatomy.py}. GFLOPs at $640\times640$
+before Conv+BN fusion (Ultralytics reports the fused values, 8.7 to 257.8~\cite{yolov8docs}).}
+\label{tab:family}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{../figures/A_family.png}
+\caption{Parameters by part (left) and compute per image (right). Backbone and neck grow together;
+the head is a shrinking fraction (28\% of YOLOv8n, 13\% of YOLOv8x).}
+\label{fig:family}
+\end{figure}
+
+The hooks confirm the three-grid picture of Section~\ref{sec:yolo}: for a $640\times640$ input, the
+Detect head receives $64\times80\times80$, $128\times40\times40$ and $256\times20\times20$ feature
+maps (YOLOv8n) and outputs a $1\times84\times8400$ tensor. At 320 pixels there are 2{,}100 candidates
+and at 1280 pixels 33{,}600: the number of candidates, and therefore the NMS work, grows with the
+number of pixels. On real images, \texttt{predict} pads each image only to a multiple of 32
+(``rectangular'' inference), so a $640\times480$ photo gives $80\times60+40\times30+20\times15=6{,}300$
+candidates instead of 8{,}400, which saves 25\% of the compute.
+
+\textbf{How many candidates survive?} On the first 20 val images, YOLOv8n produced 4{,}200 to 8{,}400
+candidates per image, an average of only \textbf{35.2} candidates passed the 0.25 confidence
+threshold, and NMS reduced these to \textbf{5.0} final boxes. In other words, fewer than 1\% of the
+candidates are confident, and about 86\% of the confident ones are duplicates of the same object
+predicted by neighboring cells or by two scales.
+
+\subsection{B: Size vs speed vs accuracy}
+\begin{table}[!htbp]
+\centering\small
+\begin{tabular}{lcccccccc}
+\toprule
+ & \multicolumn{3}{c}{Accuracy, COCO val2017} & \multicolumn{2}{c}{M5 GPU (MPS)} & \multicolumn{2}{c}{M5 CPU} & GPU\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}
+Model & mAP50-95 & mAP50 & Published~\cite{yolov8docs} & ms & FPS & ms & FPS & speed-up\\
+\midrule
+YOLOv8n & 36.95 & 51.93 & 37.3 & 12.0 & 83.3 & 26.5 & 37.7 & 2.2$\times$\\
+YOLOv8s & 44.49 & 61.05 & 44.9 & 13.7 & 73.0 & 48.9 & 20.5 & 3.6$\times$\\
+YOLOv8m & 49.82 & 66.42 & 50.2 & 24.2 & 41.3 & 103.8 & 9.6 & 4.3$\times$\\
+YOLOv8l & 52.45 & 69.02 & 52.9 & 50.4 & 19.8 & 182.1 & 5.5 & 3.6$\times$\\
+YOLOv8x & 53.52 & 70.23 & 53.9 & 68.9 & 14.5 & 237.9 & 4.2 & 3.5$\times$\\
+\bottomrule
+\end{tabular}
+\caption{Part B at $640\times640$. Accuracy in \%, latency = median wall-clock time per image at
+batch size 1 (including pre- and post-processing).}
+\label{tab:bench}
+\end{table}
+
+\textbf{Are the measurements right?} All five mAP50-95 values are within 0.35--0.45 points of the
+numbers Ultralytics publishes, and the gap is the same for every size. The constant offset is most
+likely due to the evaluator: \texttt{model.val} computes mAP with Ultralytics' own code, while
+published numbers are usually computed with the official COCO tools. The ranking and the differences
+between models, which are what this report is about, are reproduced exactly.
+
+\begin{figure}[!htbp]
+\centering
+\begin{subfigure}{0.49\textwidth}
+\includegraphics[width=\textwidth]{../figures/B_map_vs_latency.png}
+\caption{mAP50-95 vs latency (log scale)}
+\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}
+\includegraphics[width=\textwidth]{../figures/B_accuracy.png}
+\caption{mAP50-95 and mAP50 by size}
+\end{subfigure}
+\caption{Part B: the speed/accuracy curve of YOLOv8 on the M5 GPU (red) and CPU (blue).}
+\label{fig:bench}
+\end{figure}
+
+\textbf{What does each step up in size buy?} The curve in Figure~\ref{fig:bench} flattens quickly:
+\begin{center}\small
+\begin{tabular}{lccccc}
+\toprule
+Step & n$\rightarrow$s & s$\rightarrow$m & m$\rightarrow$l & l$\rightarrow$x & n$\rightarrow$x\\
+\midrule
+mAP50-95 gain (points) & +7.54 & +5.33 & +2.63 & +1.07 & +16.57\\
+Extra GPU latency (ms) & +1.7 & +10.5 & +26.2 & +18.5 & +56.9\\
+Parameters & 3.5$\times$ & 2.3$\times$ & 1.7$\times$ & 1.6$\times$ & 21.6$\times$\\
+\bottomrule
+\end{tabular}
+\end{center}
+Going from nano to small is almost free on the GPU (+1.7 ms for +7.5 points), while the last step
+costs 18.5 ms for one point. YOLOv8s at 73 FPS and YOLOv8m at 41 FPS are both comfortably
+real-time on a laptop GPU; YOLOv8x at 14.5 FPS is not.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{../figures/B_latency_breakdown.png}
+\caption{Where the time goes (median per stage, batch 1). Inference dominates; NMS costs only
+1.2--1.5 ms at confidence 0.25 on the GPU and 0.3 ms on the CPU.}
+\label{fig:breakdown}
+\end{figure}
+
+\textbf{Why is the GPU only 2.2$\times$ faster than the CPU for YOLOv8n?} Because nano is too small
+to keep the GPU busy. Its inference stage takes 6.7 ms on the GPU, but the full wall-clock time is
+12.0 ms: about 3.3 ms go to Python, the letterbox resize and copying tensors between CPU and GPU,
+work that does not shrink with the model. The GPU advantage peaks at 4.3$\times$ for YOLOv8m. The
+same effect shows up in validation, which runs batches of 16: YOLOv8n then needs only 0.7 ms of GPU
+inference per image according to Ultralytics' own timer, about 10$\times$ less than at batch 1.
+
+\textbf{A lesson from the run: NMS can break accuracy.} My first validation of YOLOv8x reported
+only 46.72\% mAP50-95, \emph{below} YOLOv8l. The log contained 50 warnings ``NMS time limit 2.800 s
+exceeded''. To protect real-time use, Ultralytics aborts NMS on a batch after $2.0 + 0.05\times$batch
+seconds, and the images of that batch that have not been processed yet silently get no boxes. With
+the confidence threshold at 0.001, many candidates per image enter NMS, and when the laptop heated up
+and throttled during the YOLOv8x run, 50 batches of 16 images ran out of time. I added a counter for these warnings (\texttt{NMSCounter} in
+Listing~\ref{lst:common}) and re-ran YOLOv8x with batch size 4 after the machine had cooled down: 0
+timeouts and \textbf{53.52\%}. YOLOv8n to YOLOv8l had no timeouts in the first run.
+
+\subsection{C: Input size as a second knob}
+\begin{table}[!htbp]
+\centering\small
+\begin{tabular}{lcccccccc}
+\toprule
+ & \multicolumn{2}{c}{320} & \multicolumn{2}{c}{480} & \multicolumn{2}{c}{640} & \multicolumn{2}{c}{800}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}
+Model & mAP & ms & mAP & ms & mAP & ms & mAP & ms\\
+\midrule
+YOLOv8n & 28.33 & 10.9 & 34.59 & 12.0 & 36.95 & 12.0 & 37.14 & 14.9\\
+YOLOv8s & 35.81 & 14.0 & 41.82 & 14.7 & \textbf{44.49} & \textbf{13.7} & 44.15 & 20.8\\
+YOLOv8m & 42.16 & 17.7 & 47.66 & 21.2 & 49.82 & 24.2 & 50.24 & 45.6\\
+\bottomrule
+\end{tabular}
+\caption{Part C: mAP50-95 (\%) and GPU latency (ms, batch 1) vs input size.}
+\label{tab:imgsz}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.82\textwidth]{../figures/C_imgsz.png}
+\caption{Part C: accuracy vs input size (left) and vs latency, with the input size next to each point
+(right).}
+\label{fig:imgsz}
+\end{figure}
+
+\textbf{Is a smaller input a good way to save time?} Not on this GPU. Halving the side (640 to 320
+pixels, 4$\times$ fewer pixels) costs YOLOv8n 8.6 points while saving only 1.1 ms, and costs YOLOv8m
+7.7 points to save 6.5 ms. The right panel of Figure~\ref{fig:imgsz} shows that the configuration
+on the upper-left (fast and accurate) is always a model at its native 640: YOLOv8s at 640
+(44.49\%, 13.7 ms) beats YOLOv8m at 320 (42.16\%, 17.7 ms) and YOLOv8n at 800 (37.14\%, 14.9 ms).
+\textbf{Going above 640 does not help either}: the models were trained at 640, so 800 adds only
++0.2 (n) and +0.4 (m) points, and YOLOv8s even loses 0.3, while YOLOv8m's latency nearly doubles
+(24.2 to 45.6 ms). For YOLOv8n, 480 and 640 take the same 12.0 ms: the model is overhead-bound, so
+pixels are almost free.
+
+\subsection{D: What do the larger models actually find?}
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.6\textwidth]{../figures/D_recall_by_size.png}
+\caption{Part D: recall (IoU $\ge 0.5$, confidence 0.25) by COCO object size on the first 500 val
+images (1{,}101 small, 1{,}232 medium and 1{,}171 large objects).}
+\label{fig:recall}
+\end{figure}
+
+\begin{center}\small
+\begin{tabular}{lccccc}
+\toprule
+Recall (\%) & YOLOv8n & YOLOv8s & YOLOv8m & YOLOv8l & YOLOv8x\\
+\midrule
+Small ($<32^2$ px) & 21.9 & 34.3 & 41.3 & 42.4 & \textbf{44.1}\\
+Medium & 52.8 & 63.0 & 69.9 & 70.2 & 72.9\\
+Large ($>96^2$ px) & 76.5 & 82.3 & 85.5 & 86.5 & 87.1\\
+All & 51.0 & 60.4 & 66.1 & 66.9 & 68.6\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Where does the extra accuracy come from?} Mostly from small objects. On large objects the
+nano model already finds 76.5\%, only 10.6 points below YOLOv8x. On small objects it finds only
+21.9\%, and YOLOv8x finds twice as many (44.1\%). Most of that gain is already reached by YOLOv8m
+(41.3\%); l and x add little. Figure~\ref{fig:examples} shows the effect on crowded scenes, picked
+automatically as the val images with the most small objects: across the four example images, YOLOv8n
+finds 46 of 140 labeled objects (33\%) and YOLOv8x finds 66 (47\%). The additional detections are the
+small, distant and partly hidden ones: background cars, a traffic light, cups on a table.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{../figures/D_examples_top.png}
+\caption{Part D: YOLOv8n (left) vs YOLOv8x (right) on two crowded val images (conf 0.25). The title
+gives the number of boxes and how many ground-truth objects were matched.}
+\label{fig:examples}
+\end{figure}
+
+\section{Code Listings}
+The complete scripts and their logs are in \texttt{code/}. The listings below are the parts that
+produce the results above, copied from the files with their original line numbers.
+
+\lstinputlisting[caption={YOLOCommon.py: NMS-timeout counter, accuracy and latency measurement},
+label={lst:common}, firstline=118, lastline=160, firstnumber=118]{../code/YOLOCommon.py}
+
+\lstinputlisting[caption={YOLOA\_Anatomy.py: hooks on the Detect head (grids, candidates, NMS)},
+label={lst:anatomy}, firstline=37, lastline=64, firstnumber=37]{../code/YOLOA_Anatomy.py}
+
+\lstinputlisting[caption={YOLOB\_SizeBenchmark.py: the benchmark loop (optional arguments re-run one size with a given batch)},
+label={lst:bench}, firstline=15, lastline=35, firstnumber=15]{../code/YOLOB_SizeBenchmark.py}
+
+\lstinputlisting[caption={YOLOC\_ImageSize.py: input-size sweep},
+label={lst:imgsz}, firstline=16, lastline=29, firstnumber=16]{../code/YOLOC_ImageSize.py}
+
+\lstinputlisting[caption={YOLOD\_Examples.py: ground truth, size buckets, greedy one-to-one matching and recall by size},
+label={lst:recall}, firstline=16, lastline=74, firstnumber=16]{../code/YOLOD_Examples.py}
+
+\section{Conclusions}
+YOLO detects every object in one forward pass: YOLOv8 predicts on three grids (8{,}400 candidates at
+$640\times640$), keeps the few confident ones and removes duplicates with NMS (on average 35 confident
+candidates became 5 boxes). Its five sizes are one network scaled in depth and width. Measured on the
+full COCO val2017 set on an Apple M5:
+\begin{itemize}[leftmargin=*,itemsep=0pt]
+\item Accuracy rises from 36.95\% (n) to 53.52\% (x) mAP50-95, within 0.45 points of the published
+values, while GPU latency rises from 12.0 to 68.9 ms. Returns diminish fast: n$\rightarrow$s gives
++7.5 points for 1.7 ms, l$\rightarrow$x +1.1 points for 18.5 ms. \textbf{YOLOv8s and YOLOv8m are the
+sweet spot} for real-time use.
+\item Shrinking the input is a poor way to save time, and enlarging it beyond the 640 training size
+does not help: a smaller model at 640 beats a larger model at 320.
+\item The bigger models' advantage is mainly \textbf{small objects}: YOLOv8x finds twice as many as
+YOLOv8n (44\% vs 22\%), while on large objects they differ by only 11 points.
+\item On a laptop GPU, small models are limited by overhead rather than compute (the GPU is only
+2.2$\times$ faster than the CPU for YOLOv8n), and NMS can silently cost accuracy when it runs out of
+time: always check the logs.
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem{yolov1} J. Redmon, S. Divvala, R. Girshick, and A. Farhadi, ``You only look once: Unified,
+real-time object detection,'' in \emph{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)},
+2016, pp. 779--788, doi: 10.1109/CVPR.2016.91.
+\bibitem{yolov8} G. Jocher, A. Chaurasia, and J. Qiu, ``Ultralytics YOLOv8,'' version 8.0.0, 2023.
+[Online]. Available: https://github.com/ultralytics/ultralytics
+\bibitem{yolov8docs} Ultralytics, ``YOLOv8,'' Ultralytics Docs. [Online]. Available:
+https://docs.ultralytics.com/models/yolov8
+\bibitem{coco} T.-Y. Lin \emph{et al.}, ``Microsoft COCO: Common objects in context,'' in
+\emph{Proc. Eur. Conf. Comput. Vis. (ECCV)}, LNCS vol. 8693, 2014, pp. 740--755.
+\bibitem{fpn} T.-Y. Lin, P. Doll\'ar, R. Girshick, K. He, B. Hariharan, and S. Belongie, ``Feature
+pyramid networks for object detection,'' in \emph{Proc. IEEE Conf. Comput. Vis. Pattern Recognit.
+(CVPR)}, 2017, arXiv:1612.03144.
+\bibitem{panet} S. Liu, L. Qi, H. Qin, J. Shi, and J. Jia, ``Path aggregation network for instance
+segmentation,'' in \emph{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2018,
+arXiv:1803.01534.
+\bibitem{gfl} X. Li \emph{et al.}, ``Generalized focal loss: Learning qualified and distributed
+bounding boxes for dense object detection,'' in \emph{Adv. Neural Inf. Process. Syst. (NeurIPS)},
+2020, arXiv:2006.04388.
+\bibitem{tood} C. Feng, Y. Zhong, Y. Gao, M. R. Scott, and W. Huang, ``TOOD: Task-aligned one-stage
+object detection,'' in \emph{Proc. IEEE/CVF Int. Conf. Comput. Vis. (ICCV)}, 2021, arXiv:2108.07755.
+\bibitem{terven} J. Terven, D.-M. C\'ordova-Esparza, and J.-A. Romero-Gonz\'alez, ``A comprehensive
+review of YOLO architectures in computer vision: From YOLOv1 to YOLOv8 and YOLO-NAS,'' \emph{Mach.
+Learn. Knowl. Extr.}, vol. 5, no. 4, pp. 1680--1716, 2023.
+\end{thebibliography}
+
+\end{document}

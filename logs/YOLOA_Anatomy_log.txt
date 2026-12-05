@@ -1,0 +1,39 @@
+YOLOv8 FAMILY: SAME ARCHITECTURE, DIFFERENT SCALES
+MODEL      DEPTH  WIDTH  MAXCH  LAYERS       PARAMS   GFLOPs     BACKBONE         NECK         HEAD
+YOLOv8n     0.33   0.25   1024     225    3,157,200      8.9    1,272,656      986,880      897,664
+YOLOv8s     0.33   0.50   1024     225   11,166,560     28.8    5,079,712    3,939,840    2,147,008
+YOLOv8m     0.67   0.75    768     295   25,902,640     79.3   11,855,856   10,224,768    3,822,016
+YOLOv8l     1.00   1.00    512     365   43,691,520    165.7   19,808,576   18,238,464    5,644,480
+YOLOv8x     1.00   1.25    512     365   68,229,648    258.5   30,943,120   28,491,520    8,795,008
+================================================================================
+DETECT HEAD: strides=[8.0, 16.0, 32.0]  classes=80  reg_max=16  outputs per box=144
+   imgsz= 320:  P3=(1, 64, 40, 40)  P4=(1, 128, 20, 20)  P5=(1, 256, 10, 10)  ->  raw output (1, 84, 2100)  (2100 candidate boxes)
+   imgsz= 640:  P3=(1, 64, 80, 80)  P4=(1, 128, 40, 40)  P5=(1, 256, 20, 20)  ->  raw output (1, 84, 8400)  (8400 candidate boxes)
+   imgsz=1280:  P3=(1, 64, 160, 160)  P4=(1, 128, 80, 80)  P5=(1, 256, 40, 40)  ->  raw output (1, 84, 33600)  (33600 candidate boxes)
+================================================================================
+CANDIDATES BEFORE AND AFTER NMS (YOLOv8n, imgsz=640, conf=0.25, IoU=0.7), first 20 val images
+   000000000139.jpg:  5880 candidates  ->    61 above conf  ->   13 after NMS
+   000000000285.jpg:  7980 candidates  ->    10 above conf  ->    1 after NMS
+   000000000632.jpg:  6720 candidates  ->    44 above conf  ->    7 after NMS
+   000000000724.jpg:  6300 candidates  ->    17 above conf  ->    3 after NMS
+   000000000776.jpg:  5880 candidates  ->    25 above conf  ->    4 after NMS
+   000000000785.jpg:  5880 candidates  ->    17 above conf  ->    2 after NMS
+   000000000802.jpg:  5880 candidates  ->    19 above conf  ->    2 after NMS
+   000000000872.jpg:  8400 candidates  ->    20 above conf  ->    2 after NMS
+   000000000885.jpg:  5880 candidates  ->    39 above conf  ->    5 after NMS
+   000000001000.jpg:  6300 candidates  ->   118 above conf  ->   15 after NMS
+   000000001268.jpg:  5880 candidates  ->    70 above conf  ->   10 after NMS
+   000000001296.jpg:  5880 candidates  ->    13 above conf  ->    3 after NMS
+   000000001353.jpg:  6300 candidates  ->    32 above conf  ->    7 after NMS
+   000000001425.jpg:  6720 candidates  ->    20 above conf  ->    2 after NMS
+   000000001490.jpg:  4200 candidates  ->    13 above conf  ->    2 after NMS
+   000000001503.jpg:  6300 candidates  ->    46 above conf  ->    5 after NMS
+   000000001532.jpg:  6300 candidates  ->    51 above conf  ->    5 after NMS
+   000000001584.jpg:  8400 candidates  ->    60 above conf  ->    7 after NMS
+   000000001675.jpg:  6300 candidates  ->    11 above conf  ->    2 after NMS
+   000000001761.jpg:  5880 candidates  ->    19 above conf  ->    2 after NMS
+   MEAN: 35.2 above conf, 5.0 after NMS
+    CPU:                   Apple M5
+    GPU:                   Apple M5 integrated GPU (Apple MPS)        USED BY PyTorch (device='mps')
+    PyTorch:               2.14.0    Ultralytics: 8.4.220    SEED: 17
+================================================================================
